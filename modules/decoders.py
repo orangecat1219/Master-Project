@@ -127,13 +127,14 @@ class ConvSADecoder(nn.Module):
         :return: mu and log_std of shape [B, C, T]
         """
         if lens is not None:
-            max_len = x.size(2)
-            mask = ~sequence_mask(lens, max_length=max_len)
+            max_len = x.size(2) #获取时间维度[B,T]  lens为[B]：表面前几帧是有效的
+            mask = ~sequence_mask(lens, max_length=max_len) #根据 lens 生成一个 mask 并且反转 反转后 true表示padding帧
         else:
-            B, T = x.size(0), x.size(2)
+            B, T = x.size(0), x.size(2)#因为全是有效帧，所以直接全为false/0
             mask = torch.zeros([B, T], dtype=torch.bool, device=x.device)
+        #这个mask在self-attention 计算注意力权重时，这些被 mask 的位置就会被屏蔽掉，不会参与加权和
         # convolution
-        h = self.conv_initial(x)
+        h = self.conv_initial(x) #初始卷积层[64，272，256]->[64,256,256]
         for conv in self.conv_layers:
             h = conv(h)
         h = self.activation(h)
@@ -143,15 +144,16 @@ class ConvSADecoder(nn.Module):
         batch_size, max_len = sa_input.shape[0], sa_input.shape[1]
 
         # -- Forward
+        # 当处于推理模式的时候并且语音长度超过最大长度 2048
         if not self.training and sa_input.shape[1] > self.max_seq_len:
-            # -- Prepare masks
+            # -- Prepare masks 产生一个 [B, T, C]的位置编码加在数据上
             slf_attn_mask = mask.unsqueeze(1).expand(-1, max_len, -1)
             dec_output = sa_input + get_sinusoid_encoding_table(
                 sa_input.shape[1], self.d_model
             )[: sa_input.shape[1], :].unsqueeze(0).expand(batch_size, -1, -1).to(
                 sa_input.device
             )
-        else:
+        else: # 训练中所有的长度都不会超过最大长度所以可以直接使用位置编码表
             max_len = min(max_len, self.max_seq_len)
 
             # -- Prepare masks

@@ -299,20 +299,22 @@ class TVConvSABNEncoder(BaseTVContEncoder):
         if lens is not None:
             max_len = x.size(2)
             mask = ~sequence_mask(lens, max_length=max_len)
+        #     mask的维度是[B,T] 表示每一帧是否是有效帧 取反后 True表示为padding帧
         else:
             B, T = x.size(0), x.size(2)
             mask = torch.zeros([B, T], dtype=torch.bool, device=x.device)
         # convolution
-        h = self.conv_initial(x)
-        for conv in self.conv_layers:
+        h = self.conv_initial(x)   #一维卷积 使得频率80-》256
+        for conv in self.conv_layers:  #多次卷积块
             h = conv(h, lens)
-        h = self.activation(h)
-        h = self.out_batch_norm(h, lens)
+        h = self.activation(h)  #激活层relu
+        h = self.out_batch_norm(h, lens)  #去除掉padding帧的 batchnorm 批归一化。层归一化是用于每一帧上的不同通道
         # self-attention
         sa_input = h.permute(0, 2, 1)  # [B, T, C]
         batch_size, max_len = sa_input.shape[0], sa_input.shape[1]
 
         # -- Forward
+        #位置编码 推理模式且长序需要动态计算
         if not self.training and sa_input.shape[1] > self.max_seq_len:
             # -- Prepare masks
             slf_attn_mask = mask.unsqueeze(1).expand(-1, max_len, -1)
@@ -321,7 +323,7 @@ class TVConvSABNEncoder(BaseTVContEncoder):
             )[: sa_input.shape[1], :].unsqueeze(0).expand(batch_size, -1, -1).to(
                 sa_input.device
             )
-        else:
+        else:# 训练中所有的长度都不会超过最大长度所以可以直接使用位置编码表
             max_len = min(max_len, self.max_seq_len)
 
             # -- Prepare masks

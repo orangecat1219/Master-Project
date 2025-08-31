@@ -22,21 +22,23 @@ class BaseModel(nn.Module):
             activation=model_config['spk_encoder']['activation'])
 
     @staticmethod
-    def dec_normal_nll(x_hat, x_gt, lens=None):
-        if lens is not None:
+    def dec_normal_nll(x_hat, x_gt, lens=None): #利用正态分布用于计算重构误差，假设重建误差服从正态分布
+        #len 表示时序掩码：保证 padding 帧不计入重建误差
+        if lens is not None:  #生成一个掩码，在 loss 计算时就能屏蔽掉填充帧。
             mask = sequence_mask(lens).to(x_hat.dtype)
-        else:
+        else:#生成一个全为 1 的 mask，相当于“全都是真实帧
             B = x_hat.size(0)
             T = x_hat.size(2)
             mask = torch.ones([B, T], dtype=x_hat.dtype, device=x_hat.device)
-        dist_normal = D.Normal(x_hat, torch.ones_like(x_hat, requires_grad=False))
-        logp = dist_normal.log_prob(x_gt)
+        dist_normal = D.Normal(x_hat, torch.ones_like(x_hat, requires_grad=False))#均值为预测值 方差为 1
+        logp = dist_normal.log_prob(x_gt)#计算每个时间步、每个 mel 维度下，真实值 x_gt 在该分布下的对数概率
         nll = - torch.sum(torch.sum(logp, dim=1) * mask, dim=1) / torch.sum(mask, dim=1)
-        nll = torch.mean(nll)
+        #先对每一帧所有的80维特征的重构误差求和 乘上掩码之后 对所有帧的重构误差求和  /  所有帧  = 平均重构误差
+        nll = torch.mean(nll)#对 batch 取平均
         return nll
 
     @staticmethod
-    def dec_laplace_nll(x_hat, x_gt, lens=None):
+    def dec_laplace_nll(x_hat, x_gt, lens=None): #假设重建误差服从尖峰型分布（更鲁棒）
         if lens is not None:
             mask = sequence_mask(lens).to(x_hat.dtype)
         else:
@@ -54,6 +56,7 @@ class VAECCDPJ(BaseModel):
     def __init__(self, preprocess_config, model_config, device):
         super(VAECCDPJ, self).__init__(preprocess_config, model_config)
         self.device = device
+        #提取 连续内容潜变量  Zcon（输出 μ、log σ）
         self.content_posterior = TVConvSABNEncoder(
             in_channels=preprocess_config['preprocessing']['mel']['n_mel_channels'],
             h_channels=model_config['content_conv_sa_encoder']['h_channels'],
@@ -68,6 +71,9 @@ class VAECCDPJ(BaseModel):
             sa_kernel_size=model_config['content_conv_sa_encoder']['sa_kernel_size'],
             sa_dropout=model_config['content_conv_sa_encoder']['sa_dropout'],
             max_seq_len=model_config['transformer']['max_mel_len'], device=device)
+
+
+        #联合预测 基频+能量 离散 logits，输出嵌入 z_pit、z_ene
         self.prosody_posterior = TVConvDiscLNEncoderJoint(
             in_channels=preprocess_config['preprocessing']['mel']['n_mel_channels'],
             h_channels=model_config['prosody_encoder']['h_channels'],
@@ -79,6 +85,8 @@ class VAECCDPJ(BaseModel):
             temperature=model_config['prosody_encoder']['temperature'],
             pit_dim=model_config['prior']['pit_dim'],
             ene_dim=model_config['prior']['ene_dim'], device=device)
+
+        #将 [z_con‖z_spk‖z_pit‖z_ene] 解码回梅尔谱
         self.decoder = ConvSADecoder(
             in_channels=model_config['prior']['con_dim'] + model_config['prior']['spk_dim']
                         + model_config['prior']['pit_dim'] + model_config['prior']['ene_dim'],
@@ -105,9 +113,16 @@ class VAECCDPJ(BaseModel):
         z_spk = z_spk.unsqueeze(2).expand(-1, -1, time_len)
         dec_in = torch.cat([z_con, z_spk, z_pit, z_ene], dim=1)
         x_hat = self.decoder(dec_in, lens)
-        return {'x_hat': x_hat, 'con_mu': con_mu, 'con_log_std': con_log_std,
-                'z_con': z_con, 'spk_mu': spk_mu, 'spk_log_std': spk_log_std,
-                'prosody_logits': pro_logits, 'pitch_embds': z_pit, 'energy_embds': z_ene}
+        z_spk = F.normalize(z_spk, dim=1)
+        return {
+            'x_hat': x_hat,
+            'con_mu': con_mu, 'con_log_std': con_log_std,
+            'z_con': z_con,
+            'spk_mu': spk_mu, 'spk_log_std': spk_log_std,
+            'z_spk': z_spk,  # <— 新增
+            'prosody_logits': pro_logits,
+            'pitch_embds': z_pit, 'energy_embds': z_ene
+        }
 
     @staticmethod
     def find_non_zero_segments(array):
@@ -181,6 +196,10 @@ class VAECCDPJ(BaseModel):
         dec_in = torch.cat([z_con, z_spk, z_pit, z_ene], dim=1)
         x_hat = self.decoder(dec_in, lens)
         return {'x_hat': x_hat, 'ene_idx': ene_idx}
+
+
+
+
 
     def loss_fn(self, outputs, x_gt, pitch_prior, energy_prior, lens=None):
         x_hat = outputs['x_hat']

@@ -49,9 +49,11 @@ class TIVConvEncoder(nn.Module):
         """
         dist = D.Normal(mu, logs.exp())
         logprobs = dist.log_prob(z)
+
         logprobs = torch.sum(logprobs, dim=1)
         return logprobs
 
+    # 重采样
     @staticmethod
     def sample(mu, logs, std=1.):
         """

@@ -2,7 +2,7 @@ import os
 import json
 
 
-class VCTK:
+class VCTK:  #提取数据集中每天语音的路径，按照说话人 ID 和句子 ID 分类保存成一个 JSON 文件。在 processor 中使用
     def __init__(self, config):
         self.data_dir = config["path"]["corpus_path"]
         self.out_dir = config["path"]["preprocessed_path"]

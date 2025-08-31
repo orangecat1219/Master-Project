@@ -70,7 +70,7 @@ class Preprocessor:
         )
         return out
 
-    def process_utterance(self, spk, fid):
+    def process_utterance(self, spk, fid): #处理wav原始音频得到梅尔谱图 energy 和 lf0
         wav_path = self.data_summary[spk][fid]['wav']
 
         # Read and trim wav files

@@ -1,9 +1,9 @@
 dataset: VCTK
 
 path:
-  corpus_path: "/path/to/vctk"  # set to the root directory of the unzipped VCTK
-  preprocessed_path: "/path/to/preprocessed/VCTK"  # set to the directory to hold the features of VCTK
-  dataset_summary: "/path/to/preprocessed/VCTK/dataset-info.json"
+  corpus_path: "./VCTK-Corpus-0.92"              # 相对路径即可
+  preprocessed_path: "./preprocessed"            # 会自动生成 mels/ lf0s/ 等目录
+  dataset_summary: "./preprocessed/dataset-info.json"
 
 preprocessing:
   n_val_spk: 10
